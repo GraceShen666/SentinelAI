@@ -4,6 +4,8 @@ Founder: Yicheng Shen (Student ID: EMF27E006)
 
 Course: AI Coding in Finance (Fall 2026)
 
+GitHub Repository: https://github.com/GraceShen666/SentinelAI
+
 # 1. Company & Product Brief
 Customer: High-net-worth individuals and retail investors who lack the time for daily market monitoring.
 
