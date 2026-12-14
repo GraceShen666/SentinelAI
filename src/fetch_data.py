@@ -27,7 +27,7 @@ def fetch_from_akshare(tickers):
     closing_prices = []
 
     for ticker in tickers:
-        history = ak.stock_us_hist(
+        history = ak.stock_us_hist_em(
             symbol=f"105.{ticker}",
             period="daily",
             start_date=start_date.strftime("%Y%m%d"),
