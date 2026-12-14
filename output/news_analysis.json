@@ -1,0 +1,65 @@
+[
+  {
+    "symbol": "AAPL",
+    "title": "苹果计划明年推出HomeView机器人版本",
+    "publish_time": "2026-12-09 14:47:24",
+    "sentiment_score": 0,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "AAPL",
+    "title": "摩根士丹利将苹果目标价从350美元上调至373美元",
+    "publish_time": "2026-12-07 20:15:24",
+    "sentiment_score": 1,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "AAPL",
+    "title": "亚马逊、Anthropic、苹果、谷歌、微软、OpenAI等联合声明",
+    "publish_time": "2026-12-03 13:52:50",
+    "sentiment_score": 0,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "AAPL",
+    "title": "苹果：首席营运官Sabih Khan减持11万股，套现约3881.02万美元",
+    "publish_time": "2026-12-01 08:27:00",
+    "sentiment_score": -1,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "AAPL",
+    "title": "苹果代工商鸿海精密再传黑客盗窃数据，或涉及内地厂区信息",
+    "publish_time": "2026-12-03 18:50:26",
+    "sentiment_score": 0,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "MSFT",
+    "title": "微软：2026年年度股东大会全部议程表决结果出炉 五项股东提案均被否决",
+    "publish_time": "2026-12-10 07:12:00",
+    "sentiment_score": 0,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "MSFT",
+    "title": "一周内第二个IIS漏洞，微软紧急推送补丁，已有数千台服务器遭受攻击",
+    "publish_time": "2026-12-11 08:59:03",
+    "sentiment_score": 0,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "MSFT",
+    "title": "微软发布安全补丁仅36小时 1579台服务器遭黑客入侵",
+    "publish_time": "2026-12-10 13:21:16",
+    "sentiment_score": 0,
+    "reason": "采用本地金融关键词库判定"
+  },
+  {
+    "symbol": "MSFT",
+    "title": "亚马逊、Anthropic、苹果、谷歌、微软、OpenAI等联合声明",
+    "publish_time": "2026-12-03 13:52:50",
+    "sentiment_score": 0,
+    "reason": "采用本地金融关键词库判定"
+  }
+]
