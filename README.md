@@ -6,7 +6,7 @@ Course: AI Coding in Finance (Fall 2026)
 
 GitHub Repository: https://github.com/GraceShen666/SentinelAI
 
-# 1. Company & Product Brief
+## 1. Company & Product Brief
 Customer: High-net-worth individuals and retail investors who lack the time for daily market monitoring.
 
 Problem: Investors often miss critical negative news or market shifts, leading to potential portfolio losses.
@@ -15,7 +15,7 @@ Product: SentinelAI is an automated daily portfolio radar. It fetches real-time 
 
 Quality Judgment: The product is judged by its data authenticity (sourced via `akshare`, not model memory), its ability to filter noise, and the robustness of its human-approval gate.
 
-# 2. Agent Team & Workflow Diagram
+## 2. Agent Team & Workflow Diagram
 The system operates as a coordinated agent team, designed for long-running, repeatable workflows. 
 
 ```mermaid
@@ -46,7 +46,7 @@ graph TD
 
 ```
 
-# 3. Roles, Inputs, Outputs, and Permissions
+## 3. Roles, Inputs, Outputs, and Permissions
 Data Agent (src/fetch_data.py): Uses akshare to fetch historical prices. Outputs CSV to data/. (Deterministic execution).
 
 News Agent (src/fetch_news.py): Fetches news, filters noise via entity alignment (Watchlist), and uses LLM for sentiment scoring. Outputs JSON to data/. Permissions: Read web APIs, write to data folder.
@@ -55,7 +55,7 @@ Controller (src/main.py): The Harness. Enforces risk logic (Hardcoded rules) and
 
 Founder (Human): Retains final decision-making power. The workflow halts using input() and requires a 'Y' to publish the report.
 
-# 4. Harness Engineering & Failure Recovery
+## 4. Harness Engineering & Failure Recovery
 Our workflow is designed with a resilient Harness architecture:
 
 Batch Processing: To avoid rate-limiting (HTTP 429), the News Agent batches all filtered news into a single JSON payload and requests LLM scoring only once per run.
@@ -66,7 +66,7 @@ Client-Facing UX: To maintain professionalism, the fallback reason output to the
 
 Standardized SOP (Skill): The entire news fetching and scoring workflow is encapsulated as a reusable skill in .agents/skills/fetch_finance_news/SKILL.md.
 
-# 4. Setup & Run Instructions
+## 5. Setup & Run Instructions
 Dependencies:
 
 →pip install akshare pandas openai markdown
@@ -85,15 +85,17 @@ Run the Workflow:
 
 When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, type Y to generate and save the final HTML report.
 
-# 5. File Guide
-src/fetch_data.py: Data Agent. Fetches market prices.
+## 6. File Guide
+`src/fetch_data.py`: Data Agent. Fetches market prices.
 
-src/fetch_news.py: News Agent. Fetches news, filters noise, and performs LLM/Rule-based sentiment analysis.
+`src/fetch_news.py`: News Agent. Fetches news, filters noise, and performs LLM/Rule-based sentiment analysis.
 
-src/main.py: Controller. Aggregates data, enforces risk rules, and handles human approval.
+`src/main.py`: Controller. Aggregates data, enforces risk rules, and handles human approval.
 
-.agents/skills/fetch_finance_news/SKILL.md: The standardized SOP for the News Agent.
+`.agents/skills/fetch_finance_news/SKILL.md`: The standardized SOP for the News Agent.
 
-data/: Stores generated CSVs, JSONs, and the final daily_report.html.
+`data/`: Stores generated CSVs, JSONs, and the final daily_report.html.
 
-output/: Contains final client deliverables.
+`output/`: Contains final client deliverables.
+
+`docs/development_prompts.md`: Summary of key development prompts used to build the SentinelAI prototype.
