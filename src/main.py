@@ -1,14 +1,16 @@
 import argparse
-import csv
+import logging
 import os
 import sys
 from pathlib import Path
 
 if __package__:
+    from .cache_utils import now_iso, write_cache
     from .company_resolver import resolve_company
     from .fetch_data import fetch_closing_prices
     from .fetch_news import fetch_news, save_news_results
 else:
+    from cache_utils import now_iso, write_cache
     from company_resolver import resolve_company
     from fetch_data import fetch_closing_prices
     from fetch_news import fetch_news, save_news_results
@@ -32,19 +34,28 @@ else:
     WEASYPRINT_IMPORT_ERROR = None
 
 
+logger = logging.getLogger(__name__)
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PRICES_PATH = DATA_DIR / "closing_prices.csv"
 NEWS_PATH = DATA_DIR / "news_analysis.json"
 REPORT_PATH = DATA_DIR / "daily_report.md"
 HTML_PATH = DATA_DIR / "daily_report.html"
 PDF_PATH = DATA_DIR / "daily_report.pdf"
+RISK_RULE_VERSION = "negative-news-v1"
 
 RED = "\033[91m"
 GREEN = "\033[92m"
 RESET = "\033[0m"
 
 
-def assess_risk(news_items):
+def assess_risk(news_items, data_available=True):
+    if not data_available:
+        print("新闻数据不可用，无法确认舆情风险")
+        return "DATA_UNAVAILABLE", None
+    if not news_items:
+        print("未获取到可分析的新闻，舆情风险未知")
+        return "UNKNOWN", 0
+
     negative_count = sum(
         item.get("sentiment_score") == -1 for item in news_items
     )
@@ -56,23 +67,86 @@ def assess_risk(news_items):
     return "NORMAL", negative_count
 
 
-def build_report(prices, news_items, risk_level, negative_count):
+def compute_risk_snapshot(symbol, news_items, news_status):
+    risk_level, negative_count = assess_risk(
+        news_items, data_available=news_status != "unavailable"
+    )
+    computed_at = now_iso()
+    risk = {
+        "negative_count": negative_count,
+        "risk_level": risk_level,
+        "rule_version": RISK_RULE_VERSION,
+        "computed_at": computed_at,
+        "news_status": news_status,
+    }
+    snapshot = {
+        "symbol": symbol,
+        "computed_at": computed_at,
+        "source": "main.deterministic_negative_count",
+        "risk": risk,
+    }
+    try:
+        write_cache("risk", symbol, snapshot)
+    except OSError as error:
+        logger.warning("无法写入风险快照：%s", error)
+    return snapshot
+
+
+def _price_status_label(status):
+    if status.get("status") == "live":
+        return "实时行情"
+    if status.get("status") == "cache":
+        return f"缓存行情（更新时间：{status.get('cache_time') or '未知'}）"
+    return "数据不可用"
+
+
+def _news_status_label(status):
+    if status.get("status") == "live":
+        return "实时数据"
+    if status.get("status") == "cache":
+        return f"缓存数据（更新时间：{status.get('cache_time') or '未知'}）"
+    return "数据不可用"
+
+
+def build_report(
+    prices,
+    news_items,
+    risk_level,
+    negative_count,
+    price_status=None,
+    news_status=None,
+):
     report_date, closing_prices = prices
+    price_status = price_status or {}
+    news_status = news_status or {}
+    negative_text = (
+        "不可统计" if negative_count is None else f"{negative_count} 条"
+    )
     lines = [
         "# SentinelAI 每日客户报告",
         "",
-        f"**报告日期：** {report_date}",
+        f"**报告日期：** {report_date or '未知'}",
         "",
-        f"**风险等级：** {risk_level}（负面新闻 {negative_count} 条）",
+        f"**风险等级：** {risk_level}（负面新闻 {negative_text}）",
         "",
-        "## 今日股票价格",
+        f"**行情状态：** {_price_status_label(price_status)}",
         "",
-        "| 股票代码 | 收盘价 |",
-        "| --- | ---: |",
+        f"**舆情状态：** {_news_status_label(news_status)}",
+        "",
     ]
-    lines.extend(
-        f"| {symbol} | {price} |" for symbol, price in closing_prices.items()
-    )
+    if risk_level == "DATA_UNAVAILABLE":
+        lines.extend(["**新闻数据不可用，无法确认舆情风险。**", ""])
+    elif risk_level == "UNKNOWN":
+        lines.extend(["**未获取到可分析的新闻，无法确认舆情风险。**", ""])
+
+    lines.extend(["## 今日股票价格", ""])
+    if closing_prices:
+        lines.extend(["| 股票代码 | 收盘价 |", "| --- | ---: |"])
+        lines.extend(
+            f"| {symbol} | {price} |" for symbol, price in closing_prices.items()
+        )
+    else:
+        lines.append("实时行情暂时不可用，且无可用缓存。")
     lines.extend(["", "## 新闻摘要", ""])
 
     if news_items:
@@ -87,8 +161,10 @@ def build_report(prices, news_items, risk_level, negative_count):
                 f"（AI分析：{item['reason']}）"
                 f"（{item['publish_time']}）"
             )
+    elif news_status.get("status") == "unavailable":
+        lines.append("新闻数据不可用，无法确认舆情风险。")
     else:
-        lines.append("今日暂无相关新闻。")
+        lines.append("今日暂无相关新闻，舆情风险未知。")
 
     return "\n".join(lines) + "\n"
 
@@ -278,67 +354,112 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
 
     symbol = company["symbol"]
     try:
-        fetch_closing_prices(symbol)
+        price_result = fetch_closing_prices(symbol, return_result=True)
     except Exception as error:
-        return {
-            "success": False,
-            "error_type": "price_fetch_failed",
-            "error": (
-                f"获取 {symbol} 行情失败，可能是网络异常或数据源限流，请稍后重试。"
-                f"详细信息：{error}"
-            ),
-            "company": company,
+        logger.warning("%s 行情处理失败：%s", symbol, error)
+        price_result = {
+            "data": {"rows": [], "report_date": None, "prices": {}},
+            "source": "unavailable",
+            "used_cache": False,
+            "cache_time": None,
+            "status": "unavailable",
+            "message": "实时行情暂时不可用，请稍后重试。",
         }
 
     try:
-        news_items = fetch_news(symbol=symbol, aliases=company["aliases"])
-        save_news_results(news_items, NEWS_PATH)
-    except Exception as error:
-        return {
-            "success": False,
-            "error_type": "news_fetch_failed",
-            "error": (
-                f"获取或分析 {symbol} 新闻失败，请检查网络连接后重试。"
-                f"详细信息：{error}"
-            ),
-            "company": company,
-        }
-
-    try:
-        with PRICES_PATH.open(newline="", encoding="utf-8-sig") as file:
-            price_rows = list(csv.DictReader(file))
-        if not price_rows:
-            raise RuntimeError("Closing prices CSV contains no data.")
-
-        latest_prices = dict(price_rows[-1])
-        report_date = latest_prices.pop("Date")
-        risk_level, negative_count = assess_risk(news_items)
-        report = build_report(
-            (report_date, latest_prices), news_items, risk_level, negative_count
+        news_result = fetch_news(
+            symbol=symbol, aliases=company["aliases"], return_result=True
         )
     except Exception as error:
+        logger.warning("%s 新闻处理失败：%s", symbol, error)
+        news_result = {
+            "items": [],
+            "source": "unavailable",
+            "used_cache": False,
+            "cache_time": None,
+            "status": "unavailable",
+            "message": "新闻数据不可用，无法确认舆情风险",
+            "analysis_used_cache": False,
+            "analysis_cache_time": None,
+            "analysis_status": "unavailable",
+            "fallback_used": False,
+        }
+
+    news_items = news_result["items"]
+    try:
+        save_news_results(news_items, NEWS_PATH)
+    except OSError as error:
+        logger.warning("无法保存新闻分析结果：%s", error)
+
+    risk_snapshot = compute_risk_snapshot(
+        symbol, news_items, news_result["status"]
+    )
+    risk = risk_snapshot["risk"]
+    risk_level = risk["risk_level"]
+    negative_count = risk["negative_count"]
+    price_data = price_result["data"]
+    report_date = price_data.get("report_date")
+    latest_prices = price_data.get("prices") or {}
+
+    try:
+        report = build_report(
+            (report_date, latest_prices),
+            news_items,
+            risk_level,
+            negative_count,
+            price_status=price_result,
+            news_status=news_result,
+        )
+    except Exception as error:
+        logger.warning("%s 报告内容生成失败：%s", symbol, error)
         return {
             "success": False,
             "error_type": "report_generation_failed",
-            "error": f"生成 {symbol} 报告失败。详细信息：{error}",
+            "error": f"生成 {symbol} 报告失败，请稍后重试。",
             "company": company,
+            "risk_level": risk_level,
+            "negative_count": negative_count,
+            "risk_snapshot": risk_snapshot,
         }
 
     print("\n" + report)
+    price_available = price_result["status"] != "unavailable"
     result = {
-        "success": True,
+        "success": price_available,
         "company": company,
         "risk_level": risk_level,
         "negative_count": negative_count,
+        "risk_snapshot": risk_snapshot,
         "news_count": len(news_items),
         "report_date": report_date,
         "prices": latest_prices,
         "news_items": news_items,
+        "price_status": price_result["status"],
+        "price_source": price_result.get("source"),
+        "price_used_cache": price_result.get("used_cache", False),
+        "price_cache_time": price_result.get("cache_time"),
+        "price_message": price_result.get("message"),
+        "news_status": news_result["status"],
+        "news_source": news_result.get("source"),
+        "news_used_cache": news_result.get("used_cache", False),
+        "news_cache_time": news_result.get("cache_time"),
+        "news_message": news_result.get("message"),
+        "analysis_used_cache": news_result.get("analysis_used_cache", False),
+        "analysis_cache_time": news_result.get("analysis_cache_time"),
+        "fallback_used": news_result.get("fallback_used", False),
         "report": report,
         "report_path": None,
         "report_paths": {},
         "published": False,
     }
+    if not price_available:
+        result.update(
+            {
+                "error_type": "price_fetch_failed",
+                "error": price_result.get("message")
+                or "实时行情暂时不可用，请稍后重试。",
+            }
+        )
 
     if require_cli_approval:
         try:
@@ -362,11 +483,12 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
     try:
         report_paths = export_report(report)
     except Exception as error:
+        logger.warning("%s 报告导出失败：%s", symbol, error)
         return {
             **result,
             "success": False,
             "error_type": "report_export_failed",
-            "error": f"保存 {symbol} 报告失败。详细信息：{error}",
+            "error": f"保存 {symbol} 报告失败，请稍后重试。",
         }
 
     result.update(
@@ -374,7 +496,11 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
             "report_path": report_paths["markdown"],
             "report_paths": report_paths,
             "published": True,
-            "message": "报告已保存并发布。",
+            "message": (
+                "报告已保存并发布，但行情数据不可用。"
+                if not price_available
+                else "报告已保存并发布。"
+            ),
         }
     )
     print("报告已保存并发布")

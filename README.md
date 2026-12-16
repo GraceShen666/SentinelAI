@@ -58,11 +58,26 @@ Founder (Human): Retains final decision-making power. CLI mode uses input() and 
 ## 4. Harness Engineering & Failure Recovery
 Our workflow is designed with a resilient Harness architecture:
 
-Batch Processing: To avoid rate-limiting (HTTP 429), the News Agent batches all filtered news into a single JSON payload and requests LLM scoring only once per run.
+Local Cache: Prices, raw news, LLM sentiment analysis, and deterministic risk snapshots are persisted locally:
 
-Graceful Fallback: If the LLM API encounters unrecoverable errors (401, 402) or rate limits (429), the system catches the exception. It automatically degrades to a deterministic, keyword-based sentiment analysis (POSITIVE_KEYWORDS / NEGATIVE_KEYWORDS).
+- `data/cache/prices/<SYMBOL>.json`: Price rows, source, and `fetched_at`.
+- `data/cache/news/<SYMBOL>.json`: Filtered raw news, source, and `fetched_at`.
+- `data/cache/analysis/<SYMBOL>.json`: Analyzed items, model, `prompt_version`, `analyzed_at`, and `fallback_used`.
+- `data/cache/risk/<SYMBOL>.json`: Negative count, risk level, rule version, and `computed_at`.
 
-Client-Facing UX: To maintain professionalism, the fallback reason output to the client is a clean message: "采用本地金融关键词库判定", preventing technical errors from leaking into the final report.
+Cache TTL and Reuse: Price and news caches default to 6 hours and are reused only within the same trading day. Set `SENTINEL_CACHE_TTL_HOURS` to change the default, or set `SENTINEL_PRICES_CACHE_TTL_HOURS` / `SENTINEL_NEWS_CACHE_TTL_HOURS` independently. Sentiment analysis is reused whenever the news content fingerprint, model, and prompt version match. Risk is recalculated from analyzed news on every run rather than reusing a cached conclusion.
+
+Throttling: Price, news, and LLM requests use per-symbol throttling with a default interval of 60 seconds. Configure `SENTINEL_PRICE_THROTTLE_SECONDS`, `SENTINEL_NEWS_THROTTLE_SECONDS`, and `SENTINEL_LLM_THROTTLE_SECONDS` as needed. The Streamlit submit button is also disabled while a report is running. Cache reuse and throttling prevent repeated requests that could trigger Eastmoney push2 temporary IP rate limits, whose recovery period may otherwise increase after repeated triggers.
+
+Graceful Degradation: Fresh cache is used first. When a price or news cache expires, the system tries the live source once; if that fails or is throttled, it falls back to the stale cache and clearly labels the update time in the page and report. With no usable cache, the interface shows a friendly unavailable state without exposing a traceback.
+
+Batch Processing: To avoid rate-limiting (HTTP 429), the News Agent batches all filtered news into a single JSON payload and requests LLM scoring only once per analysis. Cached analysis with unchanged news, model, and prompt version does not call the LLM again.
+
+LLM Fallback: If the LLM API encounters authentication or billing errors (401, 402), rate limits (429), timeouts, network errors, or invalid JSON/results, the system catches the exception. It automatically degrades to deterministic, keyword-based sentiment analysis (`POSITIVE_KEYWORDS` / `NEGATIVE_KEYWORDS`) and caches the fallback result with `fallback_used=True`.
+
+Client-Facing UX: To maintain professionalism, the fallback reason output to the client is a clean message: "采用本地金融关键词库判定". Technical API errors remain in backend logs and do not enter client reports.
+
+Deterministic Risk Recovery: `main.py` recomputes risk from the analyzed news list and stores `negative_count`, `risk_level`, `rule_version`, and `computed_at`. If neither live news nor cached news is available, risk is `DATA_UNAVAILABLE` with "新闻数据不可用，无法确认舆情风险"; it is never silently treated as `NORMAL`. A successful response with no analyzable news is marked `UNKNOWN`.
 
 Standardized SOP (Skill): The entire news fetching and scoring workflow is encapsulated as a reusable skill in .agents/skills/fetch_finance_news/SKILL.md.
 
@@ -94,7 +109,9 @@ When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, t
 ## 6. File Guide
 `streamlit_app.py`: Streamlit Web entry point. Handles company queries, pipeline execution, report previews, and HTML downloads.
 
-`src/fetch_data.py`: Data Agent. Fetches market prices.
+`src/cache_utils.py`: Shared JSON cache persistence, ISO timestamps, TTL checks, atomic writes, and per-symbol request throttling.
+
+`src/fetch_data.py`: Data Agent. Fetches market prices with cache reuse, throttling, and stale-cache fallback.
 
 `src/fetch_news.py`: News Agent. Fetches news, filters noise, and performs LLM/Rule-based sentiment analysis.
 
@@ -102,7 +119,7 @@ When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, t
 
 `.agents/skills/fetch_finance_news/SKILL.md`: The standardized SOP for the News Agent.
 
-`data/`: Stores generated CSVs, JSONs, and Markdown/HTML/PDF reports.
+`data/`: Stores generated CSVs, JSONs, Markdown/HTML/PDF reports, and the local `cache/` hierarchy for prices, news, analysis, and risk snapshots.
 
 `output/`: Contains final client deliverables.
 
