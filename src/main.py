@@ -1,11 +1,17 @@
+import argparse
 import csv
-import json
 import os
 import sys
 from pathlib import Path
 
-from fetch_data import fetch_closing_prices
-from fetch_news import main as fetch_news
+if __package__:
+    from .company_resolver import resolve_company
+    from .fetch_data import fetch_closing_prices
+    from .fetch_news import fetch_news, save_news_results
+else:
+    from company_resolver import resolve_company
+    from fetch_data import fetch_closing_prices
+    from fetch_news import fetch_news, save_news_results
 
 try:
     import markdown
@@ -43,10 +49,10 @@ def assess_risk(news_items):
         item.get("sentiment_score") == -1 for item in news_items
     )
     if negative_count >= 2:
-        print(f"{RED}⚠️ 极高风险预警：发现多条负面新闻！{RESET}")
+        print(f"{RED}极高风险预警：发现多条负面新闻！{RESET}")
         return "HIGH", negative_count
 
-    print(f"{GREEN}✅ 舆情平稳{RESET}")
+    print(f"{GREEN}舆情平稳{RESET}")
     return "NORMAL", negative_count
 
 
@@ -89,7 +95,7 @@ def build_report(prices, news_items, risk_level, negative_count):
 
 def convert_report_to_html(report):
     if markdown is None:
-        print("❌ 缺少 markdown 库，请先运行：python -m pip install markdown")
+        print("缺少 markdown 库，请先运行：python -m pip install markdown")
         return None
 
     report_content = markdown.markdown(report, extensions=["tables"])
@@ -237,53 +243,166 @@ def convert_report_to_html(report):
 
 def export_report(report):
     REPORT_PATH.write_text(report, encoding="utf-8")
+    paths = {"markdown": str(REPORT_PATH), "html": None, "pdf": None}
+
     html = convert_report_to_html(report)
     if html is None:
-        return
+        return paths
 
     HTML_PATH.write_text(html, encoding="utf-8")
-    print(f"✅ HTML 报告已保存：{HTML_PATH}")
+    paths["html"] = str(HTML_PATH)
+    print(f"HTML 报告已保存：{HTML_PATH}")
 
     if HTML is None:
-        print("⚠️ PDF 未生成，请先运行：python -m pip install weasyprint")
+        print("PDF 未生成，请先运行：python -m pip install weasyprint")
         if WEASYPRINT_IMPORT_ERROR is not None:
             print(f"WeasyPrint 加载信息：{WEASYPRINT_IMPORT_ERROR}")
-        return
+        return paths
 
     HTML(filename=str(HTML_PATH)).write_pdf(str(PDF_PATH))
-    print(f"✅ PDF 报告已保存：{PDF_PATH}")
+    paths["pdf"] = str(PDF_PATH)
+    print(f"PDF 报告已保存：{PDF_PATH}")
+    return paths
+
+
+def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
+    try:
+        company = resolve_company(query)
+    except ValueError as error:
+        return {
+            "success": False,
+            "error_type": "invalid_company",
+            "error": str(error),
+            "company": None,
+        }
+
+    symbol = company["symbol"]
+    try:
+        fetch_closing_prices(symbol)
+    except Exception as error:
+        return {
+            "success": False,
+            "error_type": "price_fetch_failed",
+            "error": (
+                f"获取 {symbol} 行情失败，可能是网络异常或数据源限流，请稍后重试。"
+                f"详细信息：{error}"
+            ),
+            "company": company,
+        }
+
+    try:
+        news_items = fetch_news(symbol=symbol, aliases=company["aliases"])
+        save_news_results(news_items, NEWS_PATH)
+    except Exception as error:
+        return {
+            "success": False,
+            "error_type": "news_fetch_failed",
+            "error": (
+                f"获取或分析 {symbol} 新闻失败，请检查网络连接后重试。"
+                f"详细信息：{error}"
+            ),
+            "company": company,
+        }
+
+    try:
+        with PRICES_PATH.open(newline="", encoding="utf-8-sig") as file:
+            price_rows = list(csv.DictReader(file))
+        if not price_rows:
+            raise RuntimeError("Closing prices CSV contains no data.")
+
+        latest_prices = dict(price_rows[-1])
+        report_date = latest_prices.pop("Date")
+        risk_level, negative_count = assess_risk(news_items)
+        report = build_report(
+            (report_date, latest_prices), news_items, risk_level, negative_count
+        )
+    except Exception as error:
+        return {
+            "success": False,
+            "error_type": "report_generation_failed",
+            "error": f"生成 {symbol} 报告失败。详细信息：{error}",
+            "company": company,
+        }
+
+    print("\n" + report)
+    result = {
+        "success": True,
+        "company": company,
+        "risk_level": risk_level,
+        "negative_count": negative_count,
+        "news_count": len(news_items),
+        "report": report,
+        "report_path": None,
+        "report_paths": {},
+        "published": False,
+    }
+
+    if require_cli_approval:
+        try:
+            approval = input(
+                "\n【老板审批】以上为今日客户报告，是否同意发布？"
+                "(输入 Y 批准 / 其他键取消):"
+            )
+        except EOFError:
+            return {
+                **result,
+                "success": False,
+                "error_type": "approval_failed",
+                "error": "当前环境无法读取命令行审批，请使用交互终端运行。",
+            }
+
+        if approval.strip().upper() != "Y":
+            print("审批未通过，报告作废")
+            result["message"] = "审批未通过，报告未发布。"
+            return result
+
+    try:
+        report_paths = export_report(report)
+    except Exception as error:
+        return {
+            **result,
+            "success": False,
+            "error_type": "report_export_failed",
+            "error": f"保存 {symbol} 报告失败。详细信息：{error}",
+        }
+
+    result.update(
+        {
+            "report_path": report_paths["markdown"],
+            "report_paths": report_paths,
+            "published": True,
+            "message": "报告已保存并发布。",
+        }
+    )
+    print("报告已保存并发布")
+    return result
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
-    fetch_closing_prices()
-    fetch_news()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
 
-    with PRICES_PATH.open(newline="", encoding="utf-8-sig") as file:
-        price_rows = list(csv.DictReader(file))
-    if not price_rows:
-        raise RuntimeError("Closing prices CSV contains no data.")
-
-    latest_prices = price_rows[-1]
-    report_date = latest_prices.pop("Date")
-    news_items = json.loads(NEWS_PATH.read_text(encoding="utf-8"))
-
-    risk_level, negative_count = assess_risk(news_items)
-    report = build_report(
-        (report_date, latest_prices), news_items, risk_level, negative_count
+    parser = argparse.ArgumentParser(description="生成 SentinelAI 公司舆情报告")
+    parser.add_argument("query", nargs="?", help="公司名称或美股代码")
+    parser.add_argument(
+        "--no-approval",
+        action="store_true",
+        help="跳过命令行审批并直接保存报告",
     )
-    print("\n" + report)
+    args = parser.parse_args()
 
-    approval = input(
-        "\n【老板审批】以上为今日客户报告，是否同意发布？"
-        "(输入 Y 批准 / 其他键取消):"
-    )
-    if approval == "Y":
-        export_report(report)
-        print("✅ 报告已保存并发布")
-    else:
-        print("❌ 审批未通过，报告作废")
+    try:
+        query = args.query or input("请输入公司名称或股票代码：").strip()
+    except EOFError:
+        print("无法读取公司输入，请通过命令行参数传入公司名称或股票代码。")
+        return 1
+
+    result = run_pipeline(query, require_cli_approval=not args.no_approval)
+    if not result["success"]:
+        print(result["error"])
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

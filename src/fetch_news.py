@@ -1,8 +1,14 @@
 import json
 import os
+import sys
 from pathlib import Path
 
 import akshare as ak
+
+if __package__:
+    from .company_resolver import resolve_company
+else:
+    from company_resolver import resolve_company
 
 try:
     from openai import OpenAI
@@ -10,7 +16,7 @@ except ImportError:
     OpenAI = None
 
 
-companies = {"AAPL": "苹果", "MSFT": "微软"}
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 POSITIVE_KEYWORDS = ("涨", "增", "突破", "beat", "growth", "上调", "超预期", "增持")
 NEGATIVE_KEYWORDS = ("跌", "亏", "风险", "miss", "fall", "下调", "减持", "不及预期")
@@ -93,34 +99,54 @@ def analyze_news_batch(news_items):
         }
 
 
-def fetch_news(watchlist=companies, limit=5):
+def fetch_news(symbol: str, aliases=None, company_name=None, limit=5):
+    symbol = str(symbol).strip().upper()
+    if not symbol:
+        raise ValueError("股票代码不能为空。")
+    if limit < 1:
+        raise ValueError("新闻数量限制必须大于 0。")
+
+    raw_terms = [symbol, company_name]
+    if aliases:
+        raw_terms.extend([aliases] if isinstance(aliases, str) else aliases)
+
+    filter_terms = []
+    for value in raw_terms:
+        if value is None:
+            continue
+        term = str(value).strip().casefold()
+        if term and term not in filter_terms:
+            filter_terms.append(term)
+
+    news = ak.stock_news_em(symbol=symbol)
+    if news.empty:
+        raise RuntimeError(f"akshare returned no news for {symbol}.")
+
+    required_columns = {"新闻标题", "发布时间"}
+    missing_columns = required_columns.difference(news.columns)
+    if missing_columns:
+        raise RuntimeError(
+            f"akshare news for {symbol} is missing columns: "
+            f"{', '.join(sorted(missing_columns))}"
+        )
+
     news_items = []
-    for symbol, company_name in watchlist.items():
-        news = ak.stock_news_em(symbol=symbol)
-        if news.empty:
-            raise RuntimeError(f"akshare returned no news for {symbol}.")
+    for _, row in news.iterrows():
+        title = str(row["新闻标题"])
+        normalized_title = title.casefold()
+        if not any(term in normalized_title for term in filter_terms):
+            continue
 
-        company_news_count = 0
-        for _, row in news.iterrows():
-            title = str(row["新闻标题"])
-            normalized_title = title.casefold()
-            if (
-                symbol.casefold() not in normalized_title
-                and company_name not in title
-            ):
-                continue
-
-            news_items.append(
-                {
-                    "id": len(news_items),
-                    "symbol": symbol,
-                    "title": title,
-                    "publish_time": str(row["发布时间"]),
-                }
-            )
-            company_news_count += 1
-            if company_news_count >= limit:
-                break
+        news_items.append(
+            {
+                "id": len(news_items),
+                "symbol": symbol,
+                "title": title,
+                "publish_time": str(row["发布时间"]),
+            }
+        )
+        if len(news_items) >= limit:
+            break
 
     analyses = analyze_news_batch(news_items)
     results = []
@@ -138,16 +164,34 @@ def fetch_news(watchlist=companies, limit=5):
     return results
 
 
-def main():
-    results = fetch_news()
-    data_dir = Path(__file__).resolve().parent.parent / "data"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    output_path = data_dir / "news_analysis.json"
-    output_path.write_text(
+def save_news_results(results, output_path=None):
+    path = (
+        Path(output_path)
+        if output_path is not None
+        else DATA_DIR / "news_analysis.json"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
         json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    return path
+
+
+def main(symbol: str, aliases=None, company_name=None, limit=5):
+    results = fetch_news(symbol, aliases, company_name, limit)
+    output_path = save_news_results(results)
     print(f"Saved {len(results)} news items to {output_path}")
+    return results
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) != 2:
+        print("用法：python src/fetch_news.py <公司名称或股票代码>")
+        raise SystemExit(2)
+
+    try:
+        company = resolve_company(sys.argv[1])
+        main(company["symbol"], aliases=company["aliases"])
+    except Exception as error:
+        print(f"获取新闻失败：{error}")
+        raise SystemExit(1) from None

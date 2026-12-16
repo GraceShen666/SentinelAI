@@ -1,9 +1,13 @@
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import akshare as ak
 import pandas as pd
 import yfinance as yf
+
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 
 def fetch_from_yahoo(tickers):
@@ -46,9 +50,12 @@ def fetch_from_akshare(tickers):
     return prices
 
 
-def fetch_closing_prices():
-    tickers = ["AAPL", "MSFT"]
+def fetch_closing_prices(symbol: str):
+    ticker = str(symbol).strip().upper()
+    if not ticker:
+        raise ValueError("股票代码不能为空。")
 
+    tickers = [ticker]
     try:
         prices = fetch_from_yahoo(tickers)
     except Exception as error:
@@ -56,12 +63,25 @@ def fetch_closing_prices():
         print("Trying akshare...")
         prices = fetch_from_akshare(tickers)
 
-    data_dir = Path(__file__).resolve().parent.parent / "data"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    output_path = data_dir / "closing_prices.csv"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    output_path = DATA_DIR / "closing_prices.csv"
     prices.to_csv(output_path)
     print(f"Closing prices saved to {output_path}")
+    return output_path
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("用法：python src/fetch_data.py <股票代码>")
+        return 2
+
+    try:
+        fetch_closing_prices(sys.argv[1])
+    except Exception as error:
+        print(f"获取行情失败：{error}")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    fetch_closing_prices()
+    raise SystemExit(main())
