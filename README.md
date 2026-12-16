@@ -53,7 +53,7 @@ News Agent (src/fetch_news.py): Fetches news, filters noise via entity alignment
 
 Controller (src/main.py): The Harness. Enforces risk logic (Hardcoded rules) and orchestrates the generation of HTML/MD reports.
 
-Founder (Human): Retains final decision-making power. The workflow halts using input() and requires a 'Y' to publish the report.
+Founder (Human): Retains final decision-making power. CLI mode uses input() and requires a 'Y' to publish; Streamlit mode skips the command-line approval prompt and displays the generated report in the browser.
 
 ## 4. Harness Engineering & Failure Recovery
 Our workflow is designed with a resilient Harness architecture:
@@ -69,7 +69,7 @@ Standardized SOP (Skill): The entire news fetching and scoring workflow is encap
 ## 5. Setup & Run Instructions
 Dependencies:
 
-→pip install akshare pandas openai markdown
+→pip install akshare pandas openai markdown streamlit
 
 Environment Variables:
 
@@ -79,13 +79,21 @@ $env:LLM_API_KEY="your_api_key_here"
 $env:LLM_BASE_URL="https://api.openai.com/v1" # or DeepSeek/Zhipu URL
 $env:LLM_MODEL="gpt-4o-mini" # or deepseek-chat / glm-4.7-flash
 
-Run the Workflow:
+Run the Web Workflow:
+
+→python -m streamlit run streamlit_app.py
+
+Open http://localhost:8501 in a browser. Enter a company name or stock symbol and click “生成风险报告”. The page displays the risk level, price summary, AI news sentiment analysis, and full HTML report. You can also download the HTML report.
+
+Run the CLI Workflow (backup):
 
 →python src/main.py
 
 When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, type Y to generate and save the final HTML report.
 
 ## 6. File Guide
+`streamlit_app.py`: Streamlit Web entry point. Handles company queries, pipeline execution, report previews, and HTML downloads.
+
 `src/fetch_data.py`: Data Agent. Fetches market prices.
 
 `src/fetch_news.py`: News Agent. Fetches news, filters noise, and performs LLM/Rule-based sentiment analysis.
@@ -94,7 +102,7 @@ When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, t
 
 `.agents/skills/fetch_finance_news/SKILL.md`: The standardized SOP for the News Agent.
 
-`data/`: Stores generated CSVs, JSONs, and the final daily_report.html.
+`data/`: Stores generated CSVs, JSONs, and Markdown/HTML/PDF reports.
 
 `output/`: Contains final client deliverables.
 
