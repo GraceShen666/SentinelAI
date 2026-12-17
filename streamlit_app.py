@@ -1,9 +1,15 @@
 from html import escape
+from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src.main import convert_report_to_html, resolve_report_date, run_pipeline
+from src.main import (
+    convert_report_to_html,
+    publish_report,
+    resolve_report_date,
+    run_pipeline,
+)
 
 
 SENTIMENT_LABELS = {-1: "负面", 0: "中性", 1: "正面"}
@@ -147,6 +153,9 @@ def render_result(result):
             st.caption(f"HTML 保存路径：{result['output_path']}")
         if result.get("data_path"):
             st.caption(f"Markdown 保存路径：{result['data_path']}")
+        pdf_path = (result.get("report_paths") or {}).get("pdf")
+        if pdf_path:
+            st.caption(f"PDF 保存路径：{pdf_path}")
 
     if risk_level == "HIGH":
         st.error("高风险预警：发现多条负面新闻，请及时关注。")
@@ -215,6 +224,23 @@ def render_result(result):
         return
 
     components.html(report_html, height=1200, scrolling=True)
+
+    if not result.get("published"):
+        st.info("当前为临时预览，正式报告尚未写入 output/ 或 data/。")
+        if st.button("批准发布", type="primary", key="approve_publish"):
+            try:
+                published_result = publish_report(result)
+            except Exception:
+                st.error("报告发布失败，请稍后重试。")
+            else:
+                if published_result.get("published"):
+                    st.session_state["pipeline_result"] = published_result
+                    st.rerun()
+                st.error(
+                    published_result.get("error") or "报告发布失败，请稍后重试。"
+                )
+        return
+
     st.download_button(
         "下载 HTML 报告",
         data=report_html,
@@ -223,6 +249,20 @@ def render_result(result):
         ),
         mime="text/html",
     )
+    st.download_button(
+        "下载 Markdown 报告",
+        data=report,
+        file_name=Path(result["data_path"]).name,
+        mime="text/markdown",
+    )
+    pdf_path = (result.get("report_paths") or {}).get("pdf")
+    if pdf_path:
+        st.download_button(
+            "下载 PDF 报告",
+            data=Path(pdf_path).read_bytes(),
+            file_name=Path(pdf_path).name,
+            mime="application/pdf",
+        )
 
 
 def main():
@@ -253,7 +293,9 @@ def main():
             st.session_state["pipeline_running"] = True
             with st.spinner("正在获取行情、分析新闻并生成报告，请稍候……"):
                 try:
-                    result = run_pipeline(query, require_cli_approval=False)
+                    result = run_pipeline(
+                        query, require_cli_approval=False, auto_publish=False
+                    )
                 except Exception:
                     st.error("报告生成失败，请稍后重试。")
                 else:

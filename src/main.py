@@ -432,7 +432,44 @@ def export_report(report, symbol, report_date):
     return paths
 
 
-def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
+def publish_report(result):
+    report = result.get("report")
+    company = result.get("company") or {}
+    symbol = company.get("symbol")
+    report_date = result.get("report_date")
+    if not report or not symbol or not report_date:
+        raise ValueError("报告预览数据不完整，请重新生成报告。")
+
+    report_paths = export_report(report, symbol, report_date)
+    report_updated = report_paths.pop("updated")
+    output_path = report_paths["html"]
+    data_path = report_paths["markdown"]
+    message = "已更新今日报告。" if report_updated else "报告已保存并发布。"
+    if result.get("price_status") == "unavailable":
+        message += " 行情数据不可用。"
+
+    published_result = {
+        **result,
+        "report_path": data_path,
+        "report_paths": report_paths,
+        "output_path": output_path,
+        "data_path": data_path,
+        "report_filename": (
+            Path(output_path).name
+            if output_path
+            else build_report_filename(symbol, report_date, "html")
+        ),
+        "report_updated": report_updated,
+        "published": True,
+        "message": message,
+    }
+    print(message)
+    return published_result
+
+
+def run_pipeline(
+    query: str, require_cli_approval: bool = False, auto_publish: bool = True
+) -> dict:
     try:
         company = resolve_company(query)
     except ValueError as error:
@@ -576,8 +613,12 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
             result["message"] = "审批未通过，报告未发布。"
             return result
 
+    if not auto_publish:
+        result["message"] = "报告预览已生成，等待 founder 批准发布。"
+        return result
+
     try:
-        report_paths = export_report(report, symbol, report_date)
+        return publish_report(result)
     except Exception as error:
         logger.warning("%s 报告导出失败：%s", symbol, error)
         return {
@@ -586,31 +627,6 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
             "error_type": "report_export_failed",
             "error": f"保存 {symbol} 报告失败，请稍后重试。",
         }
-
-    report_updated = report_paths.pop("updated")
-    output_path = report_paths["html"]
-    data_path = report_paths["markdown"]
-    message = "已更新今日报告。" if report_updated else "报告已保存并发布。"
-    if not price_available:
-        message += " 行情数据不可用。"
-    result.update(
-        {
-            "report_path": data_path,
-            "report_paths": report_paths,
-            "output_path": output_path,
-            "data_path": data_path,
-            "report_filename": (
-                Path(output_path).name
-                if output_path
-                else build_report_filename(symbol, report_date, "html")
-            ),
-            "report_updated": report_updated,
-            "published": True,
-            "message": message,
-        }
-    )
-    print(message)
-    return result
 
 
 def main():

@@ -1,0 +1,6 @@
+akshare
+pandas
+openai
+markdown
+streamlit
+weasyprint
