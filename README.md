@@ -98,13 +98,15 @@ Run the Web Workflow:
 
 →python -m streamlit run streamlit_app.py
 
-Open http://localhost:8501 in a browser. Enter a company name or stock symbol and click “生成风险报告”. The page displays the risk level, price summary, AI news sentiment analysis, and full HTML report. You can also download the HTML report.
+Open http://localhost:8501 in a browser. Enter a company name or stock symbol and click “生成风险报告”. The page displays the risk level, price summary, AI news sentiment analysis, and full HTML report. After publishing, it shows the actual HTML/Markdown filenames and saved paths, and the HTML download uses the same company-specific filename.
+
+Reports use the shared `daily_report_<SYMBOL>_<YYYY-MM-DD>` naming rule. Client-facing HTML/PDF files are saved in `output/`; Markdown and any report JSON archives are saved in `data/`. Repeating a query for the same symbol and report date updates that company's report, while reports for different companies never overwrite each other.
 
 Run the CLI Workflow (backup):
 
 →python src/main.py
 
-When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, type Y to generate and save the final HTML report.
+When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, type Y to generate and save the final HTML report. CLI mode uses the same `daily_report_<SYMBOL>_<YYYY-MM-DD>` filenames and `output/` / `data/` destinations as the Web workflow.
 
 ## 6. File Guide
 `streamlit_app.py`: Streamlit Web entry point. Handles company queries, pipeline execution, report previews, and HTML downloads.
@@ -115,12 +117,12 @@ When prompted [老板审批] 是否同意发布今日的客户报告？(Y/N):, t
 
 `src/fetch_news.py`: News Agent. Fetches news, filters noise, and performs LLM/Rule-based sentiment analysis.
 
-`src/main.py`: Controller. Aggregates data, enforces risk rules, and handles human approval.
+`src/main.py`: Controller. Aggregates data, enforces risk rules, handles human approval, and builds the shared company/date report filenames.
 
 `.agents/skills/fetch_finance_news/SKILL.md`: The standardized SOP for the News Agent.
 
-`data/`: Stores generated CSVs, JSONs, Markdown/HTML/PDF reports, and the local `cache/` hierarchy for prices, news, analysis, and risk snapshots.
+`data/`: Stores generated CSVs, internal Markdown/JSON archives named with `<SYMBOL>_<YYYY-MM-DD>`, and the local `cache/` hierarchy for prices, news, analysis, and risk snapshots. Reports for different companies do not overwrite each other.
 
-`output/`: Contains final client deliverables.
+`output/`: Contains final client deliverables, including HTML/PDF reports named `daily_report_<SYMBOL>_<YYYY-MM-DD>.<ext>`.
 
 `docs/development_prompts.md`: Summary of key development prompts used to build the SentinelAI prototype.

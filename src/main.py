@@ -1,7 +1,9 @@
 import argparse
 import logging
 import os
+import re
 import sys
+from datetime import date, datetime
 from pathlib import Path
 
 if __package__:
@@ -36,16 +38,91 @@ else:
 
 logger = logging.getLogger(__name__)
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
 PRICES_PATH = DATA_DIR / "closing_prices.csv"
 NEWS_PATH = DATA_DIR / "news_analysis.json"
-REPORT_PATH = DATA_DIR / "daily_report.md"
-HTML_PATH = DATA_DIR / "daily_report.html"
-PDF_PATH = DATA_DIR / "daily_report.pdf"
 RISK_RULE_VERSION = "negative-news-v1"
 
 RED = "\033[91m"
 GREEN = "\033[92m"
 RESET = "\033[0m"
+
+
+def _parse_report_date(value):
+    if value is None:
+        return None
+    try:
+        if value != value:
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, datetime):
+        parsed = value.date()
+        return parsed if isinstance(parsed, date) else None
+    if isinstance(value, date):
+        return value
+    if hasattr(value, "to_pydatetime"):
+        try:
+            parsed = value.to_pydatetime()
+            return parsed.date() if isinstance(parsed, datetime) else None
+        except (TypeError, ValueError):
+            return None
+
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+    except ValueError:
+        pass
+    for date_format in ("%Y/%m/%d", "%Y%m%d"):
+        try:
+            return datetime.strptime(text, date_format).date()
+        except ValueError:
+            continue
+    return None
+
+
+def resolve_report_date(price_data=None):
+    if price_data is None:
+        price_data = {}
+    if hasattr(price_data, "to_dict"):
+        rows = price_data.to_dict(orient="records")
+    else:
+        rows = price_data.get("rows")
+        if rows is None:
+            rows = []
+        if hasattr(rows, "to_dict"):
+            rows = rows.to_dict(orient="records")
+
+    trading_dates = []
+    if isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            for field in ("Date", "日期"):
+                parsed = _parse_report_date(row.get(field))
+                if parsed is not None:
+                    trading_dates.append(parsed)
+                    break
+
+    if trading_dates:
+        return max(trading_dates).isoformat()
+    if isinstance(price_data, dict):
+        parsed = _parse_report_date(price_data.get("report_date"))
+        if parsed is not None:
+            return parsed.isoformat()
+    return date.today().isoformat()
+
+
+def build_report_filename(symbol, report_date, ext):
+    safe_symbol = re.sub(r"[^A-Z0-9._-]+", "_", str(symbol or "").strip().upper())
+    safe_symbol = safe_symbol.strip("._-") or "UNKNOWN"
+    parsed_date = _parse_report_date(report_date) or date.today()
+    extension = str(ext or "").strip().lower().lstrip(".")
+    if not extension.isalnum():
+        raise ValueError("报告文件扩展名无效。")
+    return f"daily_report_{safe_symbol}_{parsed_date.isoformat()}.{extension}"
 
 
 def assess_risk(news_items, data_available=True):
@@ -117,6 +194,7 @@ def build_report(
     news_status=None,
 ):
     report_date, closing_prices = prices
+    report_date = resolve_report_date({"report_date": report_date})
     price_status = price_status or {}
     news_status = news_status or {}
     negative_text = (
@@ -125,7 +203,7 @@ def build_report(
     lines = [
         "# SentinelAI 每日客户报告",
         "",
-        f"**报告日期：** {report_date or '未知'}",
+        f"**报告日期：** {report_date}",
         "",
         f"**风险等级：** {risk_level}（负面新闻 {negative_text}）",
         "",
@@ -317,17 +395,30 @@ def convert_report_to_html(report):
     return template.replace("{{report_content}}", report_content)
 
 
-def export_report(report):
-    REPORT_PATH.write_text(report, encoding="utf-8")
-    paths = {"markdown": str(REPORT_PATH), "html": None, "pdf": None}
+def export_report(report, symbol, report_date):
+    data_path = DATA_DIR / build_report_filename(symbol, report_date, "md")
+    output_path = OUTPUT_DIR / build_report_filename(symbol, report_date, "html")
+    pdf_path = OUTPUT_DIR / build_report_filename(symbol, report_date, "pdf")
+    report_updated = data_path.exists() or output_path.exists()
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    data_path.write_text(report, encoding="utf-8")
+    print(f"Markdown 报告已保存：{data_path}")
+    paths = {
+        "markdown": str(data_path),
+        "html": None,
+        "pdf": None,
+        "updated": report_updated,
+    }
 
     html = convert_report_to_html(report)
     if html is None:
         return paths
 
-    HTML_PATH.write_text(html, encoding="utf-8")
-    paths["html"] = str(HTML_PATH)
-    print(f"HTML 报告已保存：{HTML_PATH}")
+    output_path.write_text(html, encoding="utf-8")
+    paths["html"] = str(output_path)
+    print(f"HTML 报告已保存：{output_path}")
 
     if HTML is None:
         print("PDF 未生成，请先运行：python -m pip install weasyprint")
@@ -335,9 +426,9 @@ def export_report(report):
             print(f"WeasyPrint 加载信息：{WEASYPRINT_IMPORT_ERROR}")
         return paths
 
-    HTML(filename=str(HTML_PATH)).write_pdf(str(PDF_PATH))
-    paths["pdf"] = str(PDF_PATH)
-    print(f"PDF 报告已保存：{PDF_PATH}")
+    HTML(filename=str(output_path)).write_pdf(str(pdf_path))
+    paths["pdf"] = str(pdf_path)
+    print(f"PDF 报告已保存：{pdf_path}")
     return paths
 
 
@@ -398,7 +489,7 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
     risk_level = risk["risk_level"]
     negative_count = risk["negative_count"]
     price_data = price_result["data"]
-    report_date = price_data.get("report_date")
+    report_date = resolve_report_date(price_data)
     latest_prices = price_data.get("prices") or {}
 
     try:
@@ -419,6 +510,7 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
             "company": company,
             "risk_level": risk_level,
             "negative_count": negative_count,
+            "report_date": report_date,
             "risk_snapshot": risk_snapshot,
         }
 
@@ -450,6 +542,10 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
         "report": report,
         "report_path": None,
         "report_paths": {},
+        "output_path": None,
+        "data_path": None,
+        "report_filename": None,
+        "report_updated": False,
         "published": False,
     }
     if not price_available:
@@ -481,7 +577,7 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
             return result
 
     try:
-        report_paths = export_report(report)
+        report_paths = export_report(report, symbol, report_date)
     except Exception as error:
         logger.warning("%s 报告导出失败：%s", symbol, error)
         return {
@@ -491,19 +587,29 @@ def run_pipeline(query: str, require_cli_approval: bool = False) -> dict:
             "error": f"保存 {symbol} 报告失败，请稍后重试。",
         }
 
+    report_updated = report_paths.pop("updated")
+    output_path = report_paths["html"]
+    data_path = report_paths["markdown"]
+    message = "已更新今日报告。" if report_updated else "报告已保存并发布。"
+    if not price_available:
+        message += " 行情数据不可用。"
     result.update(
         {
-            "report_path": report_paths["markdown"],
+            "report_path": data_path,
             "report_paths": report_paths,
-            "published": True,
-            "message": (
-                "报告已保存并发布，但行情数据不可用。"
-                if not price_available
-                else "报告已保存并发布。"
+            "output_path": output_path,
+            "data_path": data_path,
+            "report_filename": (
+                Path(output_path).name
+                if output_path
+                else build_report_filename(symbol, report_date, "html")
             ),
+            "report_updated": report_updated,
+            "published": True,
+            "message": message,
         }
     )
-    print("报告已保存并发布")
+    print(message)
     return result
 
 

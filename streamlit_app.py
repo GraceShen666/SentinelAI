@@ -1,16 +1,116 @@
+from html import escape
+
 import streamlit as st
 import streamlit.components.v1 as components
 
-from src.main import convert_report_to_html, run_pipeline
+from src.main import convert_report_to_html, resolve_report_date, run_pipeline
 
 
 SENTIMENT_LABELS = {-1: "负面", 0: "中性", 1: "正面"}
 RISK_LABELS = {
-    "HIGH": "HIGH（高风险）",
-    "NORMAL": "NORMAL（正常）",
-    "UNKNOWN": "UNKNOWN（未知）",
-    "DATA_UNAVAILABLE": "DATA_UNAVAILABLE（不可用）",
+    "HIGH": "高风险",
+    "NORMAL": "正常",
+    "UNKNOWN": "未知",
+    "DATA_UNAVAILABLE": "数据不可用",
 }
+
+SUMMARY_CARDS_CSS = """
+<style>
+.sentinel-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 0.5rem 0 1rem;
+}
+.sentinel-summary-card {
+  min-width: 0;
+  min-height: 7.5rem;
+  padding: 1rem;
+  background: linear-gradient(180deg, #ffffff 0%, #f6f9fc 100%);
+  border: 1px solid #dce5ef;
+  border-top: 3px solid #b89a5b;
+  border-radius: 0.45rem;
+  box-shadow: 0 4px 14px rgba(18, 61, 106, 0.06);
+}
+.sentinel-summary-label {
+  color: #52657a;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.sentinel-summary-value {
+  margin-top: 0.45rem;
+  color: #123d6a;
+  font-size: clamp(1rem, 1.65vw, 1.65rem);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.sentinel-summary-note {
+  margin-top: 0.4rem;
+  color: #738398;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .sentinel-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sentinel-summary-value {
+    font-size: clamp(1rem, 5vw, 1.35rem);
+  }
+}
+@media (max-width: 280px) {
+  .sentinel-summary-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>
+"""
+
+
+def _summary_card(label, value, note=None, tooltip=None):
+    tooltip_attr = f' title="{escape(tooltip)}"' if tooltip else ""
+    note_html = (
+        f'<div class="sentinel-summary-note">{escape(note)}</div>' if note else ""
+    )
+    return (
+        '<div class="sentinel-summary-card">'
+        f'<div class="sentinel-summary-label">{escape(label)}</div>'
+        f'<div class="sentinel-summary-value"{tooltip_attr}>{escape(value)}</div>'
+        f"{note_html}</div>"
+    )
+
+
+def _render_summary_cards(result, risk_level):
+    negative_count = result.get("negative_count")
+    risk_description = RISK_LABELS.get(risk_level, "风险状态")
+    cards = [
+        _summary_card(
+            "风险等级",
+            risk_level,
+            risk_description,
+            f"{risk_level}（{risk_description}）",
+        ),
+        _summary_card(
+            "负面新闻", "未知" if negative_count is None else str(negative_count)
+        ),
+        _summary_card("新闻总数", str(result.get("news_count", 0))),
+        _summary_card("报告日期", resolve_report_date(result)),
+    ]
+    st.markdown(
+        SUMMARY_CARDS_CSS
+        + '<div class="sentinel-summary-grid">'
+        + "".join(cards)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def _render_data_status(kind, status, cache_time, message):
@@ -37,13 +137,16 @@ def render_result(result):
     st.subheader(f"{company_name}（{symbol}）" if symbol else company_name)
 
     risk_level = result.get("risk_level") or "UNKNOWN"
-    risk_label = RISK_LABELS.get(risk_level, str(risk_level))
-    negative_count = result.get("negative_count")
-    columns = st.columns(4)
-    columns[0].metric("风险等级", risk_label)
-    columns[1].metric("负面新闻", "未知" if negative_count is None else negative_count)
-    columns[2].metric("新闻总数", result.get("news_count", 0))
-    columns[3].metric("报告日期", result.get("report_date") or "未知")
+    _render_summary_cards(result, risk_level)
+
+    if result.get("published"):
+        st.success(result.get("message") or "报告已保存并发布。")
+        if result.get("report_filename"):
+            st.caption(f"本次报告文件：{result['report_filename']}")
+        if result.get("output_path"):
+            st.caption(f"HTML 保存路径：{result['output_path']}")
+        if result.get("data_path"):
+            st.caption(f"Markdown 保存路径：{result['data_path']}")
 
     if risk_level == "HIGH":
         st.error("高风险预警：发现多条负面新闻，请及时关注。")
@@ -115,7 +218,9 @@ def render_result(result):
     st.download_button(
         "下载 HTML 报告",
         data=report_html,
-        file_name=f"{symbol or 'SentinelAI'}_report.html",
+        file_name=(
+            result.get("report_filename") or f"{symbol or 'SentinelAI'}_report.html"
+        ),
         mime="text/html",
     )
 
